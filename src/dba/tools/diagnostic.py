@@ -216,21 +216,19 @@ class DiagnosticTool:
         logger.info("Fetching InnoDB lock waits")
 
         try:
-            # MySQL 8.4 uses performance_schema.data_lock_waits with different column names
+            # MySQL 8.4 data_lock_waits table structure
             return self.conn.execute_query(
                 """
                 SELECT
-                    OBJECT_INSTANCE_BEGIN,
+                    ENGINE,
+                    REQUESTING_ENGINE_LOCK_ID,
+                    REQUESTING_ENGINE_TRANSACTION_ID,
                     REQUESTING_THREAD_ID,
-                    REQUESTING_TRANSACTION_ID,
-                    REQUESTING_TRANSACTION_LOCK_MODE,
-                    REQUESTING_TRANSACTION_LOCK_TYPE,
-                    REQUESTING_TRANSACTION_LOCK_DATA,
+                    REQUESTING_EVENT_ID,
+                    BLOCKING_ENGINE_LOCK_ID,
+                    BLOCKING_ENGINE_TRANSACTION_ID,
                     BLOCKING_THREAD_ID,
-                    BLOCKING_TRANSACTION_ID,
-                    BLOCKING_TRANSACTION_LOCK_MODE,
-                    BLOCKING_TRANSACTION_LOCK_TYPE,
-                    BLOCKING_TRANSACTION_LOCK_DATA
+                    BLOCKING_EVENT_ID
                 FROM performance_schema.data_lock_waits
                 """
             )
