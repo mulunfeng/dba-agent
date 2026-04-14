@@ -235,17 +235,24 @@ class TrendAnalyzer:
         recommendations = []
 
         for name, data in metrics.items():
-            if data['trend'] == 'increasing':
-                if 'cpu' in name and data['current_value'] > 70:
+            # Skip if data has no current_value (no_data or insufficient_data)
+            if 'current_value' not in data:
+                continue
+
+            current_value = data.get('current_value', 0)
+            trend = data.get('trend', 'unknown')
+
+            if trend == 'increasing':
+                if 'cpu' in name and current_value > 70:
                     recommendations.append("CPU usage trending up. Consider optimizing queries or scaling.")
 
-                if 'memory' in name and data['current_value'] > 75:
+                if 'memory' in name and current_value > 75:
                     recommendations.append("Memory usage trending up. Check for memory leaks or increase allocation.")
 
-                if 'disk' in name and data['current_value'] > 80:
+                if 'disk' in name and current_value > 80:
                     recommendations.append("Disk usage trending up. Plan for storage expansion or cleanup.")
 
-            if 'buffer_pool' in name and data['current_value'] < 95:
+            if 'buffer_pool' in name and current_value < 95:
                 recommendations.append("Buffer pool hit rate below optimal. Consider increasing buffer pool size.")
 
         return recommendations

@@ -41,10 +41,18 @@ class AnalysisTool:
         tables = self._extract_tables_from_sql(sql)
         for table in tables[:5]:  # Limit to 5 tables
             try:
-                analysis['table_info'][table] = {
-                    "status": self.conn.execute_one(f"SHOW TABLE STATUS LIKE '{table}'"),
-                    "indexes": self.conn.execute_query(f"SHOW INDEX FROM `{table}`")
-                }
+                # Handle table names with database prefix (e.g., mysql.user)
+                if '.' in table:
+                    db, tbl = table.split('.')
+                    analysis['table_info'][table] = {
+                        "status": self.conn.execute_one(f"SHOW TABLE STATUS FROM `{db}` LIKE '{tbl}'"),
+                        "indexes": self.conn.execute_query(f"SHOW INDEX FROM `{db}`.`{tbl}`")
+                    }
+                else:
+                    analysis['table_info'][table] = {
+                        "status": self.conn.execute_one(f"SHOW TABLE STATUS LIKE '{table}'"),
+                        "indexes": self.conn.execute_query(f"SHOW INDEX FROM `{table}`")
+                    }
             except Exception as e:
                 logger.debug(f"Table info failed for {table}: {e}")
 
@@ -329,15 +337,16 @@ class AnalysisTool:
         logger.info("Analyzing lock wait events")
 
         try:
-            # Get lock wait summary
+            # Get lock wait summary (MySQL 8.4 compatible)
+            # table_lock_waits_summary_by_table doesn't have LOCK_TYPE/LOCK_MODE in MySQL 8.4
             lock_waits = self.conn.execute_query(
                 """
                 SELECT
                     OBJECT_SCHEMA,
                     OBJECT_NAME,
-                    LOCK_TYPE,
-                    LOCK_MODE,
                     COUNT_STAR,
+                    COUNT_READ,
+                    COUNT_WRITE,
                     SUM_TIMER_WAIT / 1000000000000 as TOTAL_WAIT_SEC,
                     AVG_TIMER_WAIT / 1000000 as AVG_WAIT_MS
                 FROM performance_schema.table_lock_waits_summary_by_table
@@ -347,7 +356,8 @@ class AnalysisTool:
                 """
             )
 
-            # Get InnoDB lock waits
+            # Get InnoDB lock waits (MySQL 8.4 compatible)
+            # data_locks table structure changed in MySQL 8.4
             innodb_locks = self.conn.execute_query(
                 """
                 SELECT
@@ -355,8 +365,9 @@ class AnalysisTool:
                     ENGINE_TRANSACTION_ID,
                     LOCK_MODE,
                     LOCK_TYPE,
-                    LOCK_TABLE,
-                    LOCK_INDEX,
+                    OBJECT_SCHEMA,
+                    OBJECT_NAME,
+                    INDEX_NAME,
                     LOCK_DATA
                 FROM performance_schema.data_locks
                 WHERE LOCK_STATUS = 'WAITING'

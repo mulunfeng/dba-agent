@@ -216,22 +216,27 @@ class DiagnosticTool:
         logger.info("Fetching InnoDB lock waits")
 
         try:
+            # MySQL 8.4 uses performance_schema.data_lock_waits with different column names
             return self.conn.execute_query(
                 """
                 SELECT
-                    r.trx_id AS waiting_trx_id,
-                    r.trx_mysql_thread_id AS waiting_thread,
-                    r.trx_query AS waiting_query,
-                    b.trx_id AS blocking_trx_id,
-                    b.trx_mysql_thread_id AS blocking_thread,
-                    b.trx_query AS blocking_query,
-                    b.trx_started AS blocking_started
-                FROM information_schema.INNODB_LOCK_WAITS w
-                JOIN information_schema.INNODB_TRX r ON w.requesting_trx_id = r.trx_id
-                JOIN information_schema.INNODB_TRX b ON w.blocking_trx_id = b.trx_id
+                    OBJECT_INSTANCE_BEGIN,
+                    REQUESTING_THREAD_ID,
+                    REQUESTING_TRANSACTION_ID,
+                    REQUESTING_TRANSACTION_LOCK_MODE,
+                    REQUESTING_TRANSACTION_LOCK_TYPE,
+                    REQUESTING_TRANSACTION_LOCK_DATA,
+                    BLOCKING_THREAD_ID,
+                    BLOCKING_TRANSACTION_ID,
+                    BLOCKING_TRANSACTION_LOCK_MODE,
+                    BLOCKING_TRANSACTION_LOCK_TYPE,
+                    BLOCKING_TRANSACTION_LOCK_DATA
+                FROM performance_schema.data_lock_waits
                 """
             )
         except Exception as e:
+            logger.error(f"Failed to query lock waits: {e}")
+            return []
             logger.error(f"Failed to query lock waits: {e}")
             return []
 
@@ -246,18 +251,27 @@ class DiagnosticTool:
             "slave_status": {}
         }
 
-        # Check master status
+        # Check master/binary log status (MySQL 8.4+ uses SHOW BINARY LOG STATUS)
         try:
-            master_status = self.conn.execute_query("SHOW MASTER STATUS")
+            # Try new syntax first (MySQL 8.4+)
+            master_status = self.conn.execute_query("SHOW BINARY LOG STATUS")
             if master_status:
                 replication['is_master'] = True
                 replication['master_status'] = master_status[0]
         except Exception as e:
-            logger.debug(f"Master status check failed: {e}")
+            # Fall back to old syntax for older MySQL versions
+            try:
+                master_status = self.conn.execute_query("SHOW MASTER STATUS")
+                if master_status:
+                    replication['is_master'] = True
+                    replication['master_status'] = master_status[0]
+            except Exception as e2:
+                logger.debug(f"Master status check failed: {e2}")
 
-        # Check slave status
+        # Check slave/replica status (MySQL 8.4+ uses SHOW REPLICA STATUS)
         try:
-            slave_status = self.conn.execute_query("SHOW SLAVE STATUS")
+            # Try new syntax first (MySQL 8.4+)
+            slave_status = self.conn.execute_query("SHOW REPLICA STATUS")
             if slave_status:
                 replication['is_slave'] = True
                 replication['slave_status'] = slave_status[0]
@@ -266,15 +280,34 @@ class DiagnosticTool:
                 if slave_status:
                     status = slave_status[0]
                     replication['slave_metrics'] = {
-                        "io_running": status.get('Slave_IO_Running', 'No'),
-                        "sql_running": status.get('Slave_SQL_Running', 'No'),
-                        "seconds_behind_master": status.get('Seconds_Behind_Master', None),
+                        "io_running": status.get('Replica_IO_Running', status.get('Slave_IO_Running', 'No')),
+                        "sql_running": status.get('Replica_SQL_Running', status.get('Slave_SQL_Running', 'No')),
+                        "seconds_behind_master": status.get('Seconds_Behind_Source', status.get('Seconds_Behind_Master', None)),
                         "last_error": status.get('Last_Error', ''),
-                        "master_host": status.get('Master_Host', ''),
-                        "master_port": status.get('Master_Port', '')
+                        "master_host": status.get('Source_Host', status.get('Master_Host', '')),
+                        "master_port": status.get('Source_Port', status.get('Master_Port', ''))
                     }
         except Exception as e:
-            logger.debug(f"Slave status check failed: {e}")
+            # Fall back to old syntax for older MySQL versions
+            try:
+                slave_status = self.conn.execute_query("SHOW SLAVE STATUS")
+                if slave_status:
+                    replication['is_slave'] = True
+                    replication['slave_status'] = slave_status[0]
+
+                    # Parse key replication metrics
+                    if slave_status:
+                        status = slave_status[0]
+                        replication['slave_metrics'] = {
+                            "io_running": status.get('Slave_IO_Running', 'No'),
+                            "sql_running": status.get('Slave_SQL_Running', 'No'),
+                            "seconds_behind_master": status.get('Seconds_Behind_Master', None),
+                            "last_error": status.get('Last_Error', ''),
+                            "master_host": status.get('Master_Host', ''),
+                            "master_port": status.get('Master_Port', '')
+                        }
+            except Exception as e2:
+                logger.debug(f"Slave status check failed: {e2}")
 
         return replication
 
